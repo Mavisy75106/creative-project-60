@@ -1,0 +1,1129 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SpaceX Starship v3 — Launch Visualizer</title>
+<style>
+  :root {
+    --bg-deep: #0a0e1a;
+    --bg-panel: rgba(12, 16, 28, 0.88);
+    --accent-orange: #e87a30;
+    --accent-blue: #4a9eff;
+    --accent-white: #e0e6f0;
+    --accent-dim: #6b7a94;
+    --accent-green: #34d399;
+    --accent-red: #f87171;
+    --font-mono: 'Courier New', monospace;
+    --font-sans: system-ui, -apple-system, 'Segoe UI', sans-serif;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg-deep); font-family: var(--font-sans); color: var(--accent-white); }
+  canvas { display: block; width: 100%; height: 100%; }
+
+  /* HUD Overlay */
+  #hud {
+    position: fixed; top: 0; left: 0; right: 0;
+    padding: 16px 24px;
+    display: flex; justify-content: space-between; align-items: flex-start;
+    pointer-events: none; z-index: 10;
+  }
+  .hud-panel {
+    background: var(--bg-panel);
+    border: 1px solid rgba(74, 158, 255, 0.15);
+    border-radius: 8px;
+    padding: 14px 18px;
+    backdrop-filter: blur(8px);
+    min-width: 180px;
+  }
+  .hud-panel h3 {
+    font-size: 10px; text-transform: uppercase; letter-spacing: 2px;
+    color: var(--accent-dim); margin-bottom: 8px; font-weight: 600;
+  }
+  .hud-value {
+    font-family: var(--font-mono);
+    font-size: 22px; font-weight: 700;
+    color: var(--accent-orange);
+    line-height: 1;
+  }
+  .hud-value.blue { color: var(--accent-blue); }
+  .hud-value.green { color: var(--accent-green); }
+  .hud-unit { font-size: 12px; color: var(--accent-dim); margin-left: 4px; font-weight: 400; }
+  .hud-row { display: flex; flex-direction: column; gap: 6px; }
+
+  /* Phase indicator */
+  #phase-indicator {
+    position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    font-size: 28px; font-weight: 700; letter-spacing: 4px;
+    text-transform: uppercase; color: var(--accent-orange);
+    text-shadow: 0 0 30px rgba(232, 122, 48, 0.5);
+    opacity: 0; transition: opacity 0.6s ease;
+    pointer-events: none; z-index: 11;
+  }
+  #phase-indicator.visible { opacity: 1; }
+
+  /* Countdown overlay */
+  #countdown {
+    position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+    font-size: 120px; font-weight: 800; color: var(--accent-white);
+    text-shadow: 0 0 60px rgba(255,255,255,0.3);
+    pointer-events: none; z-index: 12;
+    font-variant-numeric: tabular-nums;
+  }
+
+  /* Controls */
+  #controls {
+    position: fixed; bottom: 0; left: 0; right: 0;
+    display: flex; justify-content: center; align-items: center;
+    gap: 16px; padding: 16px 24px;
+    background: linear-gradient(transparent, var(--bg-deep) 60%);
+    z-index: 10; pointer-events: none;
+  }
+  #controls > * { pointer-events: auto; }
+  .btn {
+    background: var(--bg-panel);
+    border: 1px solid rgba(74, 158, 255, 0.25);
+    color: var(--accent-white);
+    padding: 10px 24px;
+    border-radius: 6px;
+    font-size: 13px; font-weight: 600;
+    letter-spacing: 1px; text-transform: uppercase;
+    cursor: pointer; transition: all 0.2s;
+    font-family: var(--font-sans);
+  }
+  .btn:hover { background: rgba(74, 158, 255, 0.15); border-color: var(--accent-blue); }
+  .btn:active { transform: scale(0.97); }
+  .btn-primary {
+    background: var(--accent-orange);
+    border-color: var(--accent-orange);
+    color: #000; font-weight: 700;
+    padding: 14px 36px;
+  }
+  .btn-primary:hover { background: #f09040; }
+
+  /* Throttle slider */
+  .slider-wrap {
+    display: flex; flex-direction: column; align-items: center; gap: 4px;
+  }
+  .slider-wrap label {
+    font-size: 10px; text-transform: uppercase; letter-spacing: 1.5px;
+    color: var(--accent-dim); font-weight: 600;
+  }
+  input[type="range"] {
+    -webkit-appearance: none; appearance: none;
+    width: 120px; height: 4px;
+    background: rgba(74, 158, 255, 0.2);
+    border-radius: 2px; outline: none;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none;
+    width: 16px; height: 16px;
+    background: var(--accent-blue);
+    border-radius: 50%; cursor: pointer;
+  }
+
+  /* Engine status */
+  .engine-grid {
+    display: flex; gap: 3px; margin-top: 6px;
+  }
+  .engine-dot {
+    width: 12px; height: 12px; border-radius: 50%;
+    background: #334; transition: background 0.3s;
+  }
+  .engine-dot.on { background: var(--accent-orange); box-shadow: 0 0 8px var(--accent-orange); }
+  .engine-grid.single .engine-dot { width: 8px; height: 8px; }
+
+  /* Starship label */
+  #ship-label {
+    position: fixed; right: 24px; top: 50%;
+    transform: translateY(-50%);
+    font-size: 11px; letter-spacing: 2px; text-transform: uppercase;
+    color: var(--accent-dim); z-index: 10; pointer-events: none;
+  }
+
+  /* Replay progress */
+  #replay-bar {
+    position: fixed; bottom: 70px; left: 50%; transform: translateX(-50%);
+    width: 200px; height: 3px;
+    background: rgba(74, 158, 255, 0.15);
+    border-radius: 2px; z-index: 10; pointer-events: none;
+    opacity: 0; transition: opacity 0.3s;
+  }
+  #replay-bar.visible { opacity: 1; }
+  #replay-fill {
+    height: 100%; width: 0%; background: var(--accent-blue);
+    border-radius: 2px; transition: width 0.1s linear;
+  }
+</style>
+</head>
+<body>
+
+<canvas id="canvas"></canvas>
+
+<div id="hud">
+  <div class="hud-panel">
+    <h3>Flight Time</h3>
+    <div class="hud-value" id="hud-time">T+00:00</div>
+  </div>
+  <div class="hud-panel">
+    <h3>Phase</h3>
+    <div class="hud-value blue" id="hud-phase">PRE-Launch</div>
+    <div class="engine-grid" id="engine-grid">
+      <div class="engine-dot"></div><div class="engine-dot"></div>
+      <div class="engine-dot"></div><div class="engine-dot"></div>
+      <div class="engine-dot"></div><div class="engine-dot"></div>
+    </div>
+  </div>
+  <div class="hud-panel">
+    <h3>Altitude</h3>
+    <div class="hud-value" id="hud-alt">0<span class="hud-unit">m</span></div>
+    <div style="margin-top:10px">
+      <h3>Velocity</h3>
+      <div class="hud-value blue" id="hud-vel">0<span class="hud-unit">m/s</span></div>
+    </div>
+  </div>
+  <div class="hud-panel">
+    <h3>Telemetry</h3>
+    <div class="hud-row">
+      <div>Accel: <span class="hud-value green" id="hud-acc" style="font-size:16px">0<span class="hud-unit">g</span></span></div>
+      <div>Max Q: <span class="hud-value" id="hud-maxq" style="font-size:16px">0<span class="hud-unit">kPa</span></span></div>
+      <div>Dynamic: <span class="hud-value" id="hud-q" style="font-size:16px">0<span class="hud-unit">kPa</span></span></div>
+    </div>
+  </div>
+</div>
+
+<div id="phase-indicator"></div>
+<div id="countdown"></div>
+<div id="replay-bar"><div id="replay-fill"></div></div>
+<div id="ship-label"></div>
+
+<div id="controls">
+  <div class="slider-wrap">
+    <label>Throttle</label>
+    <input type="range" id="throttle" min="25" max="100" value="100">
+  </div>
+  <button class="btn btn-primary" id="btn-launch">LAUNCH</button>
+  <button class="btn" id="btn-replay">REPLAY</button>
+  <button class="btn" id="btn-skip">SKIP</button>
+</div>
+
+<script>
+// ===================== SEEDED RNG =====================
+function mulberry32(a) {
+  return function() {
+    a |= 0; a = a + 0x6D2B79F5 | 0;
+    let t = Math.imul(a ^ a >>> 15, 1 | a);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+const rng = mulberry32(42);
+
+// ===================== CANVAS SETUP =====================
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+let W, H;
+
+function resize() {
+  W = canvas.width = window.innerWidth * devicePixelRatio;
+  H = canvas.height = window.innerHeight * devicePixelRatio;
+  ctx.scale(1, 1);
+}
+resize();
+window.addEventListener('resize', resize);
+
+// ===================== STARS =====================
+const stars = [];
+for (let i = 0; i < 800; i++) {
+  stars.push({
+    x: rng() * 2 - 1,
+    y: rng() * 2 - 1,
+    z: rng() * 2,
+    brightness: 0.3 + rng() * 0.7,
+    size: 0.5 + rng() * 1.5
+  });
+}
+
+// ===================== PARTICLE SYSTEM =====================
+class Particle {
+  constructor(x, y, vx, vy, life, color, size) {
+    this.x = x; this.y = y;
+    this.vx = vx; this.vy = vy;
+    this.life = life; this.maxLife = life;
+    this.color = color; this.size = size;
+    this.active = true;
+  }
+  update(dt) {
+    this.life -= dt;
+    if (this.life <= 0) { this.active = false; return; }
+    this.x += this.vx * dt;
+    this.y += this.vy * dt;
+    this.vy += 30 * dt; // slight upward buoyancy
+  }
+  draw(ctx) {
+    const alpha = Math.min(1, this.life / this.maxLife) * 0.8;
+    ctx.globalAlpha = alpha;
+    ctx.fillStyle = this.color;
+    ctx.beginPath();
+    ctx.arc(this.x, this.y, this.size * (this.life / this.maxLife), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 1;
+  }
+}
+
+let exhaustParticles = [];
+
+function emitExhaust(cx, cy, count, throttle) {
+  const rate = Math.floor(count * (throttle / 100));
+  for (let i = 0; i < rate; i++) {
+    const angle = rng() * Math.PI * 2;
+    const speed = (80 + rng() * 200) * (throttle / 100);
+    const spread = (rng() - 0.5) * 0.8;
+    const colors = ['#ff8c40', '#ff6a20', '#ff4500', '#ffa060', '#ffcc80'];
+    const color = colors[Math.floor(rng() * colors.length)];
+    exhaustParticles.push(new Particle(
+      cx + Math.cos(angle) * 15 * spread,
+      cy + 25 + rng() * 5,
+      speed * Math.sin(angle) * 0.3,
+      speed + rng() * 100,
+      0.5 + rng() * 1.5,
+      color,
+      1 + rng() * 4
+    ));
+  }
+}
+
+function emitFirework(cx, cy, count) {
+  for (let i = 0; i < count; i++) {
+    const angle = rng() * Math.PI * 2;
+    const speed = 50 + rng() * 200;
+    const colors = ['#4a9eff', '#34d399', '#fbbf24', '#f87171', '#ffffff'];
+    exhaustParticles.push(new Particle(
+      cx, cy,
+      Math.cos(angle) * speed,
+      Math.sin(angle) * speed,
+      1 + rng() * 2,
+      colors[Math.floor(rng() * colors.length)],
+      1 + rng() * 2
+    ));
+  }
+}
+
+// ===================== FLIGHT PHYSICS =====================
+const PHASES = ['IGNITION', 'BOOST', 'MECO', 'STAGE_SEP', 'COAST', 'REENTRY', 'FLARE', 'LANDING', 'TOUCHDOWN'];
+const GRAVITY = 9.81;
+const ATMOSPHERE_H = 100000; // 100km
+
+let state = {
+  phase: 'PRE-LAUNCH',
+  t: 0, // flight time in seconds (simulated)
+  realT: 0,
+  alt: 0,
+  vel: 0,
+  accel: 0,
+  throttle: 100,
+  boosterY: 0, // offset from center
+  boosterSepX: 0, // booster drift after stage sep
+  boosterSepY: 0,
+  boosterRot: 0,
+  boosterActive: false,
+  starshipY: 0,
+  starshipSepX: 0,
+  starshipRot: 0,
+  starshipActive: true,
+  countdown: 0,
+  countdownVal: 0,
+  running: false,
+  launched: false,
+  replaying: false,
+  skip: false,
+  skipProgress: 0,
+  maxQ: 0,
+  currentQ: 0,
+  stageSepDone: false,
+  landingDone: false,
+  reentryHeat: 0,
+  enginesOn: false,
+  sepFirework: false,
+  sepFireworkT: 0,
+  groundFlash: 0,
+};
+
+const FLIGHT_PLAN = {
+  ignition: { duration: 3, description: 'Staged Boost Ignition — 6 Raptors' },
+  boost: { duration: 160, description: 'Boost Phase — 6 Raptors @ 100%' },
+  meco: { duration: 2, description: 'MECO — Engine Cut Off' },
+  stage_sep: { duration: 4, description: 'Stage Separation — Bolters Fire' },
+  coast: { duration: 250, description: 'Coast — Ballistic Arc' },
+  reentry: { duration: 120, description: 'Re-entry — Heat Shield Active' },
+  flare: { duration: 10, description: 'Flare Phase — Retroprop' },
+  landing: { duration: 15, description: 'Landing — Precision Touchdown' },
+  touchdown: { duration: 3, description: 'Touchdown — Success!' },
+};
+
+// Cumulative offsets
+let cumOffset = 0;
+function phaseOffset(name) { return cumOffset; }
+let phaseStartT = 0;
+function phaseTime(phaseName) { return state.t - phaseStartT; }
+
+// ===================== RENDERING =====================
+function drawStars(alt) {
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, W, H);
+  
+  // Deep space gradient at top
+  const gradient = ctx.createLinearGradient(0, 0, 0, H);
+  gradient.addColorStop(0, '#050810');
+  gradient.addColorStop(0.6, '#0a0e1a');
+  gradient.addColorStop(1, '#0a0e1a');
+  ctx.fillStyle = gradient;
+  ctx.fillRect(0, 0, W, H);
+
+  const altFactor = Math.min(1, alt / 50000);
+  const parallax = altFactor * 0.5;
+  const cx = W / 2;
+  const cy = H / 2;
+
+  stars.forEach(s => {
+    const perspective = 1 / (s.z * 0.5 + 0.5);
+    const sx = cx + (s.x - 0.5) * W * perspective * 2;
+    const sy = cy + (s.y - 0.5) * H * perspective * 2 - alt * parallax * 0.01;
+    
+    if (sx < -10 || sx > W + 10 || sy < -10 || sy > H + 10) return;
+    
+    const twinkle = s.brightness * (0.7 + 0.3 * Math.sin(state.t * 2 + s.x * 100));
+    ctx.globalAlpha = twinkle;
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(sx, sy, s.size * perspective * Math.min(1, 1 + altFactor * 2), 0, Math.PI * 2);
+    ctx.fill();
+  });
+  ctx.globalAlpha = 1;
+}
+
+function drawEarthCurve(alt) {
+  const curveY = H / 2 + 200 + state.starshipY * 0.15;
+  const curvature = Math.max(0, 300 - alt * 0.003);
+  
+  ctx.save();
+  const grad = ctx.createLinearGradient(0, curveY - curvature, 0, curveY + 60);
+  grad.addColorStop(0, 'rgba(74, 158, 255, 0)');
+  grad.addColorStop(0.3, 'rgba(74, 158, 255, 0.05)');
+  grad.addColorStop(0.5, 'rgba(30, 60, 120, 0.15)');
+  grad.addColorStop(1, 'rgba(10, 14, 26, 1)');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.moveTo(-50, curveY - curvature);
+  ctx.quadraticCurveTo(W / 2, curveY - curvature - curvature * 0.5, W + 50, curveY - curvature);
+  ctx.lineTo(W + 50, H + 50);
+  ctx.lineTo(-50, H + 50);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawAtmosphere(alt) {
+  if (alt < ATMOSPHERE_H) {
+    const alpha = Math.max(0, 0.15 * (1 - alt / ATMOSPHERE_H));
+    ctx.fillStyle = `rgba(74, 158, 255, ${alpha * 0.3})`;
+    ctx.fillRect(0, 0, W, H);
+  }
+}
+
+function drawRocket(cx, cy, mainY, scale, type) {
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(state[type + 'Rot']);
+  
+  const s = scale;
+  
+  if (type === 'booster') {
+    // Booster: 6 Raptor engines, wider body
+    const bw = 32 * s; // body width
+    const bh = 140 * s; // body height (incl engines)
+    
+    // Body
+    ctx.fillStyle = '#c8cdd6';
+    ctx.beginPath();
+    ctx.roundRect(-bw / 2, -bh / 2 + 25 * s, bw, bh - 25 * s, 3 * s);
+    ctx.fill();
+    
+    // Nose cone (slightly pointed)
+    ctx.fillStyle = '#d0d5e0';
+    ctx.beginPath();
+    ctx.moveTo(-bw / 2, -bh / 2 + 25 * s);
+    ctx.lineTo(bw / 2, -bh / 2 + 25 * s);
+    ctx.lineTo(bw / 2 - 4 * s, -bh / 2);
+    ctx.lineTo(-bw / 2 + 4 * s, -bh / 2);
+    ctx.closePath();
+    ctx.fill();
+    
+    // Interstage ring
+    ctx.fillStyle = '#5a5f68';
+    ctx.fillRect(-bw / 2 - 2 * s, -bh / 2 + 20 * s, bw + 4 * s, 6 * s);
+    
+    // Engine bell outlines
+    ctx.fillStyle = '#2a2f38';
+    for (let i = 0; i < 6; i++) {
+      const ex = (i - 2.5) * 5 * s;
+      ctx.beginPath();
+      ctx.ellipse(ex, bh / 2 + 5 * s, 3 * s, 4 * s, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    
+    // Stainless steel panel lines
+    ctx.strokeStyle = 'rgba(90, 95, 104, 0.4)';
+    ctx.lineWidth = 0.5 * s;
+    for (let i = 0; i < 3; i++) {
+      const ly = -bh / 2 + 40 * s + i * 30 * s;
+      ctx.beginPath();
+      ctx.moveTo(-bw / 2, ly);
+      ctx.lineTo(bw / 2, ly);
+      ctx.stroke();
+    }
+    
+    // "STARSHIP" text
+    ctx.fillStyle = '#4a5a6a';
+    ctx.font = `${6 * s}px ${'Courier New'}, monospace`;
+    ctx.textAlign = 'center';
+    ctx.fillText('STARSHIP', 0, 10 * s);
+    
+  } else if (type === 'starship') {
+    // Starship: sleeker, 1 Raptor (and 2 hip Raptors on v3)
+    const sw = 28 * s; // wider with hip Raptors
+    const sh = 120 * s;
+    
+    // Body
+    ctx.fillStyle = '#e0e4ec';
+    ctx.beginPath();
+    ctx.roundRect(-sw / 2, -sh / 2 + 20 * s, sw, sh - 20 * s, 2 * s);
+    ctx.fill();
+    
+    // Nose cone (blunt, distinctive Starship shape)
+    ctx.fillStyle = '#d8dce6';
+    ctx.beginPath();
+    ctx.moveTo(-sw / 2, -sh / 2 + 20 * s);
+    ctx.lineTo(sw / 2, -sh / 2 + 20 * s);
+    ctx.quadraticCurveTo(sw / 2, -sh / 2 - 10 * s, 0, -sh / 2 - 15 * s);
+    ctx.quadraticCurveTo(-sw / 2, -sh / 2 - 10 * s, -sw / 2, -sh / 2 + 20 * s);
+    ctx.fill();
+    
+    // Flaps (winglets at tail)
+    ctx.fillStyle = '#404850';
+    ctx.beginPath();
+    ctx.moveTo(-sw / 2, sh / 2 - 5 * s);
+    ctx.lineTo(-sw / 2 - 12 * s, sh / 2 + 10 * s);
+    ctx.lineTo(-sw / 2 - 8 * s, sh / 2 + 5 * s);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(sw / 2, sh / 2 - 5 * s);
+    ctx.lineTo(sw / 2 + 12 * s, sh / 2 + 10 * s);
+    ctx.lineTo(sw / 2 + 8 * s, sh / 2 + 5 * s);
+    ctx.closePath();
+    ctx.fill();
+    
+    // Heat shield at nose (orange)
+    ctx.fillStyle = '#c06030';
+    ctx.beginPath();
+    ctx.moveTo(-sw / 2 + 2 * s, -sh / 2 + 20 * s);
+    ctx.lineTo(sw / 2 - 2 * s, -sh / 2 + 20 * s);
+    ctx.lineTo(sw / 2 - 4 * s, -sh / 2 + 15 * s);
+    ctx.lineTo(-sw / 2 + 4 * s, -sh / 2 + 15 * s);
+    ctx.closePath();
+    ctx.fill();
+    
+    // Center Raptor nozzle
+    ctx.fillStyle = '#3a3f48';
+    ctx.beginPath();
+    ctx.ellipse(0, sh / 2 + 5 * s, 6 * s, 8 * s, 0, 0, Math.PI * 2);
+    ctx.fill();
+    
+    // Hip Raptors (v3 feature!)
+    ctx.fillStyle = '#3a3f48';
+    ctx.beginPath();
+    ctx.ellipse(-sw / 2 + 2 * s, sh / 2 + 2 * s, 3 * s, 5 * s, 0.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.ellipse(sw / 2 - 2 * s, sh / 2 + 2 * s, 3 * s, 5 * s, -0.3, 0, Math.PI * 2);
+    ctx.fill();
+    
+    // "STARSHIP" text
+    ctx.fillStyle = '#607080';
+    ctx.font = `${5 * s}px ${'Courier New'}, monospace`;
+    ctx.textAlign = 'center';
+    ctx.fillText('STARSHIP', 0, -10 * s);
+    
+  }
+  
+  ctx.restore();
+}
+
+function drawExhaustFlame(cx, cy, throttle, numEngines) {
+  if (!state.enginesOn || throttle < 10) return;
+  const intensity = throttle / 100;
+  
+  // Core flame
+  const flameH = 60 * intensity * Math.min(3, 1 + Math.abs(state.alt) * 0.00001);
+  const flameW = 20 * Math.sqrt(intensity) * Math.min(3, 1 + Math.abs(state.alt) * 0.00001);
+  
+  const grad = ctx.createRadialGradient(cx, cy, 0, cx, cy + flameH, flameW);
+  grad.addColorStop(0, `rgba(255, 220, 100, ${0.9 * intensity})`);
+  grad.addColorStop(0.2, `rgba(255, 150, 50, ${0.6 * intensity})`);
+  grad.addColorStop(0.5, `rgba(255, 80, 20, ${0.3 * intensity})`);
+  grad.addColorStop(1, `rgba(200, 40, 10, 0)`);
+  
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.moveTo(cx - flameW * 0.5, cy);
+  ctx.quadraticCurveTo(cx - flameW * 0.8, cy + flameH * 0.3, cx, cy + flameH);
+  ctx.quadraticCurveTo(cx + flameW * 0.8, cy + flameH * 0.3, cx + flameW * 0.5, cy);
+  ctx.fill();
+  
+  // Inner bright core
+  ctx.fillStyle = `rgba(255, 255, 240, ${0.5 * intensity})`;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy + flameH * 0.1, flameW * 0.2, flameH * 0.15, 0, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawGroundFlash() {
+  if (state.groundFlash > 0) {
+    ctx.fillStyle = `rgba(255, 200, 100, ${state.groundFlash * 0.3})`;
+    ctx.fillRect(0, 0, W, H);
+  }
+}
+
+function drawReentryGlow() {
+  if (state.reentryHeat > 0.01 && state.alt > 0) {
+    const alpha = Math.min(0.7, state.reentryHeat * 0.5);
+    // Glow around starship
+    const sx = W / 2 + state.starshipSepX * 0.3;
+    const sy = H / 2 - state.starshipY * 0.4;
+    const glowR = 60 * state.reentryHeat;
+    const grad = ctx.createRadialGradient(sx, sy, 10, sx, sy, glowR);
+    grad.addColorStop(0, `rgba(255, 140, 40, ${alpha})`);
+    grad.addColorStop(0.5, `rgba(255, 80, 20, ${alpha * 0.3})`);
+    grad.addColorStop(1, 'rgba(200, 40, 10, 0)');
+    ctx.fillStyle = grad;
+    ctx.fillRect(sx - glowR, sy - glowR, glowR * 2, glowR * 2);
+  }
+}
+
+// ===================== UPDATE =====================
+function updateFlight(dt) {
+  if (!state.running || state.landingDone) return;
+  
+  const phaseNames = Object.keys(FLIGHT_PLAN);
+  let phaseTimeAccum = 0;
+  let currentPhaseName = null;
+  
+  // Calculate current phase from total flight time
+  let remainingT = state.t;
+  let pName = null;
+  
+  for (const [name, plan] of Object.entries(FLIGHT_PLAN)) {
+    if (state.skip && name === 'boost' && state.skipProgress > 0.5) {
+      state.alt = 150000;
+      state.vel = 2500;
+      remainingT -= plan.duration * 0.3;
+      continue;
+    }
+    if (name === 'stage_sep' && state.skip && state.skipProgress > 0.4) {
+      state.stageSepDone = true;
+      state.boosterActive = true;
+      state.boosterSepX = -30;
+      state.boosterSepY = 10;
+      state.boosterRot = -0.15;
+      state.starshipActive = true;
+      state.starshipRot = 0.1;
+      continue;
+    }
+    if (name === 'coast' && state.skip && state.skipProgress > 0.7) {
+      state.alt = 80000;
+      state.vel = -1200;
+      continue;
+    }
+    if (name === 'reentry' && state.skip && state.skipProgress > 0.6) {
+      state.reentryHeat = 0.6;
+      continue;
+    }
+    
+    phaseTimeAccum += plan.duration;
+    if (state.t < phaseTimeAccum) {
+      pName = name;
+      break;
+    }
+  }
+  
+  if (!pName) pName = 'touchdown';
+  state.phase = pName;
+  
+  const pt = phaseTime(pName);
+  const plan = FLIGHT_PLAN[pName];
+  
+  // Physics per phase
+  switch (pName) {
+    case 'IGNITION': {
+      state.enginesOn = pt > 1;
+      state.groundFlash = Math.max(0, 1 - pt * 2);
+      state.throttle = Math.min(100, state.throttle + 20 * dt);
+      break;
+    }
+    case 'BOOST': {
+      state.enginesOn = true;
+      state.alt += state.vel * dt + 0.5 * 22 * dt * dt;
+      state.vel += 22 * dt * (state.throttle / 100);
+      state.accel = state.vel > 10 ? state.vel * 0.01 : 22 / 9.81;
+      // Max-Q calculation
+      const airDensity = Math.exp(-state.alt / 7000);
+      state.currentQ = 0.5 * airDensity * 1.225 * state.vel * state.vel / 1000;
+      if (state.currentQ > state.maxQ) state.maxQ = state.currentQ;
+      // Max thrust duration then throttle down
+      if (pt > 120) {
+        state.throttle = Math.max(25, state.throttle - 3 * dt);
+      }
+      break;
+    }
+    case 'MECO': {
+      state.enginesOn = pt < 1;
+      state.alt += state.vel * dt;
+      state.vel -= GRAVITY * dt;
+      state.accel = 0;
+      break;
+    }
+    case 'STAGE_SEP': {
+      state.enginesOn = pt > 0.5;
+      if (pt > 1 && !state.stageSepDone) {
+        state.stageSepDone = true;
+        state.boosterActive = true;
+        state.boosterSepX = -25;
+        state.boosterSepY = 5;
+        state.boosterRot = -0.2;
+        state.starshipActive = true;
+        state.starshipRot = 0.15;
+        state.sepFirework = true;
+        state.sepFireworkT = 2;
+      }
+      state.alt += state.vel * dt;
+      state.vel -= GRAVITY * dt;
+      state.accel = 0;
+      // Booster descent
+      if (state.boosterActive) {
+        state.boosterSepX -= 3 * dt;
+        state.boosterSepY += 10 * dt;
+        state.boosterRot = Math.max(-0.6, state.boosterRot - 0.01 * dt);
+        // Booster engine restart for landing burn
+        if (pt > 3) {
+          state.boosterEngines = true;
+        }
+      }
+      // Starship continues coasting
+      if (state.starshipActive) {
+        state.starshipRot = 0.15 * Math.exp(-pt * 0.3);
+      }
+      break;
+    }
+    case 'COAST': {
+      state.enginesOn = false;
+      state.alt += state.vel * dt;
+      state.vel -= GRAVITY * dt;
+      state.accel = state.vel > 10 ? state.vel * 0.005 : 0;
+      // Return toward Earth
+      if (state.vel < 0) {
+        state.reentryHeat = Math.min(1, Math.abs(state.vel) * 0.0005);
+      }
+      break;
+    }
+    case 'REENTRY': {
+      state.enginesOn = false;
+      state.alt += state.vel * dt;
+      state.vel -= GRAVITY * dt;
+      // Drag
+      if (state.alt > 0) {
+        const drag = 0.001 * state.vel * Math.abs(state.vel) * Math.exp(-state.alt / 70000);
+        state.vel -= Math.sign(state.vel) * drag * dt;
+      }
+      state.reentryHeat = Math.min(1, Math.abs(state.vel) * 0.0008);
+      break;
+    }
+    case 'FLARE': {
+      // Retro-prop flare
+      state.enginesOn = true;
+      const speed = Math.abs(state.vel);
+      if (speed > 150) {
+        state.throttle = 100;
+      } else if (speed > 50) {
+        state.throttle = 70;
+      } else {
+        state.throttle = 30;
+      }
+      state.alt += state.vel * dt;
+      state.vel += 18 * (state.throttle / 100) * dt;
+      state.accel = (state.throttle / 100) * 1.8;
+      break;
+    }
+    case 'LANDING': {
+      state.enginesOn = true;
+      const speed = Math.abs(state.vel);
+      state.throttle = Math.min(100, 30 + speed * 0.5);
+      state.alt += state.vel * dt;
+      state.vel += 15 * (state.throttle / 100) * dt;
+      state.accel = (state.throttle / 100) * 1.5;
+      
+      // Fine tune throttle
+      if (state.alt < 50) {
+        state.throttle = Math.max(25, state.throttle - 15 * dt);
+      }
+      
+      if (state.alt <= 0) {
+        state.alt = 0;
+        state.vel = 0;
+        state.accel = 0;
+        state.landingDone = true;
+        state.enginesOn = false;
+      }
+      break;
+    }
+    case 'TOUCHDOWN': {
+      state.enginesOn = false;
+      break;
+    }
+  }
+  
+  // Update particle systems
+  const shipCx = W / 2 + state.starshipSepX * 0.3;
+  const shipCy = H / 2 - state.starshipY * 0.4;
+  
+  if (state.enginesOn && state.alt >= 0) {
+    const numE = pName === 'BOOST' ? 6 : (pName === 'LANDING' || pName === 'FLARE' ? 1 : 3);
+    emitExhaust(shipCx, shipCy + 40, numE * 8, state.throttle);
+  }
+  
+  // Sep firework
+  if (state.sepFirework && state.sepFireworkT > 0) {
+    state.sepFireworkT -= dt;
+    if (state.sepFireworkT < 1.5 && Math.random() < 0.3) {
+      emitFirework(shipCx - 20, shipCy + 30, 3);
+    }
+  }
+  
+  // Particles
+  exhaustParticles.forEach(p => p.update(dt));
+  exhaustParticles = exhaustParticles.filter(p => p.active);
+  
+  // Ground flash decay
+  state.groundFlash *= 0.9;
+  state.reentryHeat *= 0.995;
+  
+  // Countdown
+  if (state.countdown > 0) {
+    state.countdown -= dt;
+    state.countdownVal = Math.ceil(state.countdown);
+  }
+  
+  // Skip progress
+  if (state.skip) {
+    state.skipProgress += dt * 0.5;
+    if (state.skipProgress >= 1) {
+      state.skip = false;
+      state.skipProgress = 0;
+    }
+  }
+}
+
+// ===================== HUD UPDATE =====================
+function updateHUD() {
+  // Flight time
+  const ft = state.t;
+  const mins = Math.floor(ft / 60);
+  const secs = Math.floor(ft % 60);
+  document.getElementById('hud-time').textContent = `T+${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+  
+  // Phase
+  const phaseNames = {
+    'PRE-LAUNCH': 'PRE-LAUNCH',
+    'IGNITION': 'IGNITION',
+    'BOOST': 'BOOST — 6x RAPTOR',
+    'MECO': 'MECO',
+    'STAGE_SEP': 'STAGE SEPARATION',
+    'COAST': 'COAST PHASE',
+    'REENTRY': 'RE-ENTRY',
+    'FLARE': 'FLARE — RETROPROP',
+    'LANDING': 'LANDING — RETROPROP',
+    'TOUCHDOWN': 'TOUCHDOWN ✓'
+  };
+  document.getElementById('hud-phase').textContent = phaseNames[state.phase] || state.phase;
+  
+  // Engines
+  const dots = document.querySelectorAll('.engine-dot');
+  dots.forEach(d => {
+    if (state.enginesOn && (state.phase === 'BOOST' || state.phase === 'FLARE' || state.phase === 'LANDING')) {
+      d.classList.add('on');
+    } else {
+      d.classList.remove('on');
+    }
+  });
+  // Show single for landing/flare
+  const grid = document.getElementById('engine-grid');
+  if (state.phase === 'FLARE' || state.phase === 'LANDING') {
+    grid.className = 'engine-grid single';
+  } else if (state.phase === 'BOOST') {
+    grid.className = 'engine-grid';
+  } else {
+    grid.className = 'engine-grid';
+  }
+  
+  // Altitude
+  const altM = state.alt;
+  const altKm = (altM / 1000).toFixed(1);
+  document.getElementById('hud-alt').innerHTML = `${altM < 1000 ? Math.floor(altM) : altKm}<span class="hud-unit">${altM < 1000 ? 'm' : 'km'}</span>`;
+  
+  // Velocity
+  const velKmh = (state.vel * 3.6).toFixed(0);
+  document.getElementById('hud-vel').innerHTML = `${velKmh}<span class="hud-unit">km/h</span>`;
+  
+  // Acceleration
+  document.getElementById('hud-acc').innerHTML = `${state.accel.toFixed(1)}<span class="hud-unit">g</span>`;
+  
+  // Max Q
+  document.getElementById('hud-maxq').innerHTML = `${(state.maxQ * 1000).toFixed(0)}<span class="hud-unit">Pa</span>`;
+  document.getElementById('hud-q').innerHTML = `${(state.currentQ * 1000).toFixed(0)}<span class="hud-unit">Pa</span>`;
+  
+  // Phase indicator
+  const phaseEl = document.getElementById('phase-indicator');
+  if (state.countdown > 0) {
+    phaseEl.textContent = state.countdownVal > 0 ? `${state.countdownVal}` : '';
+    phaseEl.classList.add('visible');
+  } else if (['IGNITION', 'STAGE_SEP', 'TOUCHDOWN'].includes(state.phase)) {
+    phaseEl.textContent = state.phase.replace('_', ' ');
+    phaseEl.classList.add('visible');
+  } else {
+    phaseEl.classList.remove('visible');
+  }
+  
+  // Countdown overlay
+  const cd = document.getElementById('countdown');
+  cd.textContent = state.countdown > 0 ? state.countdownVal : '';
+  
+  // Replay bar
+  const rb = document.getElementById('replay-bar');
+  const rf = document.getElementById('replay-fill');
+  if (state.replaying || state.skip) {
+    rb.classList.add('visible');
+    rf.style.width = (state.skipProgress * 100) + '%';
+  } else {
+    rb.classList.remove('visible');
+  }
+}
+
+// ===================== MAIN RENDER LOOP =====================
+let lastTime = 0;
+let countdownStarted = false;
+let launchTriggered = false;
+
+function render(timestamp) {
+  const dt = lastTime ? Math.min(0.05, (timestamp - lastTime) / 1000) : 0;
+  lastTime = timestamp;
+  
+  // Clear
+  ctx.clearRect(0, 0, W, H);
+  
+  // Stars
+  drawStars(state.alt);
+  drawAtmosphere(state.alt);
+  drawEarthCurve(state.alt);
+  
+  // Update physics
+  updateFlight(dt);
+  
+  // Draw particles
+  exhaustParticles.forEach(p => p.draw(ctx));
+  
+  // Draw booster
+  if (state.boosterActive && state.boosterSepX !== undefined) {
+    const bx = W / 2 + state.boosterSepX * 1.5;
+    const by = H / 2 - state.boosterSepY * 1.5 - state.boosterSepY * 0.5;
+    
+    if (state.boosterEngines && state.phase === 'FLARE') {
+      drawExhaustFlame(bx, by + 70, 60, 1);
+    }
+    
+    drawRocket(bx, by, 0, 1.2, 'booster');
+    
+    // Booster exhaust
+    if (state.boosterEngines && (state.phase === 'FLARE' || state.phase === 'LANDING')) {
+      drawExhaustFlame(bx, by + 70, 50, 1);
+    }
+  }
+  
+  // Draw main ship
+  const shipCx = W / 2;
+  const shipCy = H / 2;
+  
+  // Re-entry heat glow
+  drawReentryGlow();
+  
+  // Starship exhaust
+  if (state.phase === 'BOOST' || state.phase === 'FLARE' || state.phase === 'LANDING') {
+    const numE = state.phase === 'FLARE' || state.phase === 'LANDING' ? 3 : 6;
+    drawExhaustFlame(shipCx, shipCy + 60, state.throttle, numE);
+  }
+  
+  drawRocket(shipCx, shipCy, 0, 1.5, 'starship');
+  
+  // Ground flash
+  drawGroundFlash();
+  
+  // HUD
+  updateHUD();
+  
+  // Countup
+  if (state.running && state.countdown <= 0) {
+    state.t += dt * 0.5; // Simulated time (faster than real)
+  }
+  
+  // Auto-replay after touchdown
+  if (state.landingDone) {
+    state.t += dt;
+    if (state.t > FLIGHT_PLAN.touchdown.duration) {
+      state.running = false;
+      state.landingDone = false;
+      resetState();
+    }
+  }
+  
+  requestAnimationFrame(render);
+}
+
+function resetState() {
+  state.phase = 'PRE-LAUNCH';
+  state.t = 0;
+  state.alt = 0;
+  state.vel = 0;
+  state.accel = 0;
+  state.throttle = 100;
+  state.boosterY = 0;
+  state.boosterSepX = 0;
+  state.boosterSepY = 0;
+  state.boosterRot = 0;
+  state.boosterActive = false;
+  state.boosterEngines = false;
+  state.starshipY = 0;
+  state.starshipSepX = 0;
+  state.starshipRot = 0;
+  state.starshipActive = true;
+  state.countdown = 0;
+  state.countdownVal = 0;
+  state.running = false;
+  state.replaying = false;
+  state.skip = false;
+  state.skipProgress = 0;
+  state.maxQ = 0;
+  state.currentQ = 0;
+  state.stageSepDone = false;
+  state.reentryHeat = 0;
+  state.enginesOn = false;
+  state.sepFirework = false;
+  state.groundFlash = 0;
+  exhaustParticles = [];
+  
+  // Reset skip overrides
+  delete FLIGHT_PLAN['boost'];
+  FLIGHT_PLAN.boost = { duration: 160, description: 'Boost Phase — 6 Raptors @ 100%' };
+  delete FLIGHT_PLAN['coast'];
+  FLIGHT_PLAN.coast = { duration: 250, description: 'Coast — Ballistic Arc' };
+  delete FLIGHT_PLAN['reentry'];
+  FLIGHT_PLAN.reentry = { duration: 120, description: 'Re-entry — Heat Shield Active' };
+}
+
+// ===================== CONTROLS =====================
+document.getElementById('btn-launch').addEventListener('click', () => {
+  if (!state.running) {
+    state.running = true;
+    state.countdown = 4;
+    state.countdownVal = 4;
+    state.throttle = 100;
+    state.boosterActive = false;
+    state.boosterEngines = false;
+    state.boosterSepX = 0;
+    state.boosterSepY = 0;
+    state.boosterRot = 0;
+    state.sepFirework = false;
+    state.reentryHeat = 0;
+    exhaustParticles = [];
+  }
+});
+
+document.getElementById('btn-replay').addEventListener('click', () => {
+  state.replaying = true;
+  state.running = true;
+  state.countdown = 3;
+  state.countdownVal = 3;
+  state.throttle = 100;
+  state.boosterActive = false;
+  state.boosterEngines = false;
+  state.boosterSepX = 0;
+  state.boosterSepY = 0;
+  state.boosterRot = 0;
+  state.sepFirework = false;
+  state.reentryHeat = 0;
+  exhaustParticles = [];
+});
+
+document.getElementById('btn-skip').addEventListener('click', () => {
+  if (!state.landingDone && state.running) {
+    state.skip = true;
+    state.skipProgress = 0;
+  }
+});
+
+document.getElementById('throttle').addEventListener('input', (e) => {
+  state.throttle = parseInt(e.target.value);
+});
+
+// Keyboard controls
+document.addEventListener('keydown', (e) => {
+  if (e.code === 'Space') {
+    e.preventDefault();
+    if (!state.running) {
+      state.running = true;
+      state.countdown = 4;
+      state.countdownVal = 4;
+      state.throttle = 100;
+      state.boosterActive = false;
+      state.boosterEngines = false;
+      state.boosterSepX = 0;
+      state.boosterSepY = 0;
+      state.boosterRot = 0;
+      state.sepFirework = false;
+      state.reentryHeat = 0;
+      exhaustParticles = [];
+    }
+  }
+  if (e.code === 'KeyR') {
+    state.replaying = true;
+    state.running = true;
+    state.countdown = 3;
+    state.countdownVal = 3;
+    state.throttle = 100;
+    state.boosterActive = false;
+    state.boosterEngines = false;
+    state.boosterSepX = 0;
+    state.boosterSepY = 0;
+    state.boosterRot = 0;
+    state.sepFirework = false;
+    state.reentryHeat = 0;
+    exhaustParticles = [];
+  }
+  if (e.code === 'KeyS') {
+    state.skip = true;
+    state.skipProgress = 0;
+  }
+});
+
+// ===================== INIT =====================
+requestAnimationFrame(render);
+</script>
+</body>
+</html>
